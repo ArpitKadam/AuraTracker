@@ -11,9 +11,9 @@ import { getProfile, type Profile } from '@/fitness/db/profile';
 import { finishSession, getActiveSession, lineupOf, removeFromLineup, type ActiveSession } from '@/fitness/db/session';
 import { loadExercises } from '@/fitness/exercises';
 import { groupLabel } from '@/fitness/groups';
+import { formatLoad, loadMode } from '@/fitness/load';
 import { rescheduleReminders } from '@/fitness/notify';
 import { ExerciseThumb } from '@/fitness/ui/ExerciseThumb';
-import { formatWeight } from '@/fitness/units';
 import { colors, fonts, radius, space } from '@/theme/tokens';
 
 /** The open workout: today's lineup, tap one to log it, add one you forgot, finish. */
@@ -113,7 +113,7 @@ export default function Workout() {
                 {sets > 0 ? (
                   <Text style={styles.doneText}>{`${sets} set${sets === 1 ? '' : 's'} today`}</Text>
                 ) : (
-                  <Text style={styles.meta}>{top ? `Last ${formatWeight(top.weightKg, profile.units)} × ${top.reps}` : 'Not tried yet'}</Text>
+                  <Text style={styles.meta}>{top ? `Last ${formatLoad(top.weightKg, loadMode(e), profile.units)} × ${top.reps}` : 'Not tried yet'}</Text>
                 )}
               </View>
               {sets > 0 ? (

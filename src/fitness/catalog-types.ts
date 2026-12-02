@@ -7,6 +7,9 @@ export type MuscleGroup = 'chest' | 'back' | 'shoulders' | 'biceps' | 'triceps' 
 
 export type Equipment = 'barbell' | 'dumbbell' | 'cable' | 'machine' | 'kettlebell' | 'band' | 'bodyweight' | 'ez-bar' | 'other';
 
+/** How the weight is entered: one number, two dumbbells, bar + plates, or two independent sides. */
+export type LoadMode = 'single' | 'pair' | 'bar' | 'sides';
+
 export type CatalogExercise = {
   id: string;
   name: string;
@@ -14,6 +17,8 @@ export type CatalogExercise = {
   secondary: MuscleSlug[];
   groups: MuscleGroup[];
   equipment: Equipment;
+  /** Set for catalog entries; custom exercises derive it from `equipment` (load.ts). */
+  load?: LoadMode;
   mechanic: 'compound' | 'isolation' | null;
   level: 'beginner' | 'intermediate' | 'advanced' | null;
   category: string | null;

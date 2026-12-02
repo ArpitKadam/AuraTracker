@@ -3,9 +3,9 @@ import type { MuscleGroup } from '../catalog-types.ts';
 import type { WorkingSet } from '../overload.ts';
 
 export type ActiveSession = { id: number; startedAt: number; groups: MuscleGroup[] };
-export type LoggedSet = { id: number; position: number; weightKg: number; reps: number; isWarmup: boolean; doneAt: number };
+export type LoggedSet = { id: number; position: number; weightKg: number; reps: number; isWarmup: boolean; doneAt: number; barKg?: number };
 
-type SetRow = { id: number; position: number; weight_kg: number; reps: number; is_warmup: number; done_at: number };
+type SetRow = { id: number; position: number; weight_kg: number; reps: number; is_warmup: number; done_at: number; bar_kg: number | null };
 const toSet = (r: SetRow): LoggedSet => ({
   id: r.id,
   position: r.position,
@@ -13,6 +13,7 @@ const toSet = (r: SetRow): LoggedSet => ({
   reps: r.reps,
   isWarmup: r.is_warmup === 1,
   doneAt: r.done_at,
+  ...(r.bar_kg === null ? {} : { barKg: r.bar_kg }),
 });
 
 /** The unfinished session, if any. There is at most one: startSession reuses it. */
@@ -61,15 +62,15 @@ export async function addSet(
   db: Db,
   sessionId: number,
   exerciseId: string,
-  set: { weightKg: number; reps: number; isWarmup: boolean },
+  set: { weightKg: number; reps: number; isWarmup: boolean; barKg?: number },
   now: number,
 ): Promise<number> {
   if (!(set.reps > 0) || !(set.weightKg >= 0)) throw new Error('reps must be > 0 and weight >= 0');
   const seId = await sessionExerciseId(db, sessionId, exerciseId);
   const pos = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM sets WHERE session_exercise_id = ?', [seId]);
   const r = await db.runAsync(
-    'INSERT INTO sets (session_exercise_id, position, weight_kg, reps, is_warmup, done_at) VALUES (?, ?, ?, ?, ?, ?)',
-    [seId, pos?.n ?? 0, set.weightKg, set.reps, set.isWarmup ? 1 : 0, now],
+    'INSERT INTO sets (session_exercise_id, position, weight_kg, reps, is_warmup, done_at, bar_kg) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [seId, pos?.n ?? 0, set.weightKg, set.reps, set.isWarmup ? 1 : 0, now, set.barKg ?? null],
   );
   return r.lastInsertRowId;
 }
@@ -112,7 +113,7 @@ export async function lineupOf(db: Db, sessionId: number): Promise<{ exerciseId:
 
 export async function setsFor(db: Db, sessionId: number, exerciseId: string): Promise<LoggedSet[]> {
   const rows = await db.getAllAsync<SetRow>(
-    `SELECT st.id, st.position, st.weight_kg, st.reps, st.is_warmup, st.done_at
+    `SELECT st.id, st.position, st.weight_kg, st.reps, st.is_warmup, st.done_at, st.bar_kg
        FROM sets st JOIN session_exercises se ON se.id = st.session_exercise_id
       WHERE se.session_id = ? AND se.exercise_id = ?
       ORDER BY st.done_at, st.id`,
@@ -130,6 +131,16 @@ export async function setCounts(db: Db, sessionId: number): Promise<Map<string, 
     [sessionId],
   );
   return new Map(rows.map((r) => [r.exercise_id, r.n]));
+}
+
+/** The bar used on this exercise's most recent set, if one was recorded. */
+export async function lastBarKg(db: Db, exerciseId: string): Promise<number | null> {
+  const r = await db.getFirstAsync<{ bar_kg: number }>(
+    `SELECT st.bar_kg FROM sets st JOIN session_exercises se ON se.id = st.session_exercise_id
+      WHERE se.exercise_id = ? AND st.bar_kg IS NOT NULL ORDER BY st.done_at DESC, st.id DESC LIMIT 1`,
+    [exerciseId],
+  );
+  return r?.bar_kg ?? null;
 }
 
 /** Working sets of this exercise from its most recent finished session (the overload baseline). */
@@ -179,7 +190,7 @@ export async function getSession(db: Db, sessionId: number): Promise<SessionDeta
   );
   if (!s) return null;
   const rows = await db.getAllAsync<SetRow & { exercise_id: string }>(
-    `SELECT se.exercise_id, st.id, st.position, st.weight_kg, st.reps, st.is_warmup, st.done_at
+    `SELECT se.exercise_id, st.id, st.position, st.weight_kg, st.reps, st.is_warmup, st.done_at, st.bar_kg
        FROM session_exercises se JOIN sets st ON st.session_exercise_id = se.id
       WHERE se.session_id = ? ORDER BY se.position, st.position`,
     [sessionId],

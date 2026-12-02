@@ -10,7 +10,7 @@ import { getSplit, saveSplitDay } from './split.ts';
 
 export const BACKUP_APP = 'auratracker-fitness';
 
-export type BackupSet = { weightKg: number; reps: number; isWarmup: boolean; doneAt: number };
+export type BackupSet = { weightKg: number; reps: number; isWarmup: boolean; doneAt: number; barKg?: number };
 export type BackupSession = {
   startedAt: number;
   finishedAt: number | null;
@@ -68,8 +68,9 @@ export async function exportData(db: Db, now: number): Promise<Backup> {
     reps: number | null;
     is_warmup: number | null;
     done_at: number | null;
+    bar_kg: number | null;
   }>(
-    `SELECT s.id AS sid, s.started_at, s.finished_at, s.groups, se.exercise_id, st.weight_kg, st.reps, st.is_warmup, st.done_at
+    `SELECT s.id AS sid, s.started_at, s.finished_at, s.groups, se.exercise_id, st.weight_kg, st.reps, st.is_warmup, st.done_at, st.bar_kg
        FROM sessions s
        LEFT JOIN session_exercises se ON se.session_id = s.id
        LEFT JOIN sets st ON st.session_exercise_id = se.id
@@ -86,7 +87,7 @@ export async function exportData(db: Db, now: number): Promise<Backup> {
     if (r.exercise_id === null) continue;
     let ex = s.exercises.find((e) => e.exerciseId === r.exercise_id);
     if (!ex) s.exercises.push((ex = { exerciseId: r.exercise_id, sets: [] }));
-    if (r.weight_kg !== null) ex.sets.push({ weightKg: r.weight_kg, reps: r.reps!, isWarmup: r.is_warmup === 1, doneAt: r.done_at! });
+    if (r.weight_kg !== null) ex.sets.push({ weightKg: r.weight_kg, reps: r.reps!, isWarmup: r.is_warmup === 1, doneAt: r.done_at!, ...(r.bar_kg === null ? {} : { barKg: r.bar_kg }) });
   }
 
   return {
@@ -205,6 +206,7 @@ export function validateBackup(input: unknown): Backup {
             reps: int(x.reps, `${sp}.reps`, 1, 200),
             isWarmup: typeof x.isWarmup === 'boolean' ? x.isWarmup : fail(`${sp}.isWarmup`, 'expected true or false'),
             doneAt: time(x.doneAt, `${sp}.doneAt`),
+            ...(x.barKg === undefined ? {} : { barKg: num(x.barKg, `${sp}.barKg`, 0, 1000) }),
           };
         }),
       };
@@ -266,13 +268,14 @@ export async function importData(db: TxDb, b: Backup): Promise<void> {
         const seid = (await db.runAsync('INSERT INTO session_exercises (session_id, exercise_id, position) VALUES (?, ?, ?)', [sid, e.exerciseId, pos]))
           .lastInsertRowId;
         for (const [k, x] of e.sets.entries()) {
-          await db.runAsync('INSERT INTO sets (session_exercise_id, position, weight_kg, reps, is_warmup, done_at) VALUES (?, ?, ?, ?, ?, ?)', [
+          await db.runAsync('INSERT INTO sets (session_exercise_id, position, weight_kg, reps, is_warmup, done_at, bar_kg) VALUES (?, ?, ?, ?, ?, ?, ?)', [
             seid,
             k,
             x.weightKg,
             x.reps,
             x.isWarmup ? 1 : 0,
             x.doneAt,
+            x.barKg ?? null,
           ]);
         }
       }

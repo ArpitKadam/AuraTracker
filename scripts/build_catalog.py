@@ -39,6 +39,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 CURATED = ROOT / "scripts" / "curated.json"
+LOAD_MODES = ROOT / "scripts" / "load-modes.json"  # exercises whose weight entry differs from their equipment's default
 VIDEO_SRC = ROOT / "exercises" / "videos"
 MISSING = ROOT / "missing-videos.txt"
 OUT = ROOT / "assets" / "catalog"
@@ -391,6 +392,12 @@ def build():
     for stale in [p for d in (MEDIA, VIDEOS) for p in d.iterdir() if p.name not in keep]:
         stale.unlink()  # old RepDB/fedb images and dropped videos
 
+    modes = json.loads(LOAD_MODES.read_text(encoding="utf8"))
+    unknown = set(modes) - {c["id"] for c in catalog}
+    assert not unknown, f"load-modes.json: unknown ids {sorted(unknown)[:5]}"
+    for c in catalog:
+        if c["id"] in modes:
+            c["load"] = modes[c["id"]]
     catalog.sort(key=lambda x: x["name"].lower())
     check(catalog, curated, sources)
     (OUT / "catalog.json").write_text(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")), encoding="utf8")

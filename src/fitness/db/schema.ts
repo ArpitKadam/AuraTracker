@@ -79,9 +79,13 @@ CREATE TABLE plan_overrides (
   other     TEXT
 );
 `,
+  // Barbell lifts remember the bar's own weight; weight_kg stays the total load.
+  3: `
+ALTER TABLE sets ADD COLUMN bar_kg REAL CHECK (bar_kg IS NULL OR bar_kg >= 0);
+`,
 };
 
-export const DATABASE_VERSION = 2;
+export const DATABASE_VERSION = 3;
 
 export async function migrate(db: MigrateDb) {
   await applyMigrations(db, MIGRATIONS);

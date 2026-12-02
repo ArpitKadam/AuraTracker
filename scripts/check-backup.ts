@@ -32,7 +32,7 @@ const custom = await createCustom(A.db, { name: 'Hammer Press', groups: ['chest'
 for (const [day, kg] of [[1, 30], [2, 32.5]] as const) {
   const s = await startSession(A.db, ['chest', 'triceps'], day * 1e8);
   await addSet(A.db, s, 'r:bench-press', { weightKg: 20, reps: 10, isWarmup: true }, day * 1e8 + 1);
-  await addSet(A.db, s, 'r:bench-press', { weightKg: kg, reps: 5, isWarmup: false }, day * 1e8 + 2);
+  await addSet(A.db, s, 'r:bench-press', { weightKg: kg, reps: 5, isWarmup: false, barKg: 20 }, day * 1e8 + 2);
   await addSet(A.db, s, custom, { weightKg: 40, reps: 12, isWarmup: false }, day * 1e8 + 3);
   await finishSession(A.db, s, day * 1e8 + 4000);
 }

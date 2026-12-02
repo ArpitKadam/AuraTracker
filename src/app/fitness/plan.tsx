@@ -12,9 +12,9 @@ import { addToLineup, getActiveSession, lineupOf, startWorkout } from '@/fitness
 import { loadExercises } from '@/fitness/exercises';
 import { GROUPS, groupLabel } from '@/fitness/groups';
 import { lineupOptions, type GroupOptions } from '@/fitness/lineup';
+import { formatLoad, loadMode } from '@/fitness/load';
 import { rescheduleReminders } from '@/fitness/notify';
 import { ExerciseThumb } from '@/fitness/ui/ExerciseThumb';
-import { formatWeight } from '@/fitness/units';
 import { colors, fonts, radius, space } from '@/theme/tokens';
 
 const isGroup = (g: string): g is MuscleGroup => GROUPS.some((x) => x.id === g);
@@ -92,7 +92,7 @@ export default function Lineup() {
       <PickRow
         key={id}
         exercise={e}
-        meta={locked ? 'In this workout' : tops.get(id) ? `Last ${formatWeight(tops.get(id)!.weightKg, profile.units)} × ${tops.get(id)!.reps}` : 'Not tried yet'}
+        meta={locked ? 'In this workout' : tops.get(id) ? `Last ${formatLoad(tops.get(id)!.weightKg, loadMode(e), profile.units)} × ${tops.get(id)!.reps}` : 'Not tried yet'}
         on={locked || picked.includes(id)}
         locked={locked}
         onPress={() => toggle(id)}

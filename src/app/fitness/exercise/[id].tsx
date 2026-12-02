@@ -6,18 +6,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { CatalogExercise, MuscleGroup } from '@/fitness/catalog-types';
+import type { CatalogExercise, LoadMode, MuscleGroup } from '@/fitness/catalog-types';
 import { exerciseSessions } from '@/fitness/db/history';
 import { getProfile, toKg, type Profile } from '@/fitness/db/profile';
-import { addSet, deleteSet, getActiveSession, lastSessionSets, setsFor, startSession, type LoggedSet } from '@/fitness/db/session';
+import { addSet, deleteSet, getActiveSession, lastBarKg, lastSessionSets, setsFor, startSession, type LoggedSet } from '@/fitness/db/session';
 import { GROUPS, groupLabel } from '@/fitness/groups';
 import { overloadHint, prefill, type Hint } from '@/fitness/overload';
 import { series, type Metric, type SessionSets } from '@/fitness/progress';
 import { loadExercises } from '@/fitness/exercises';
+import { defaultBar, formatLoad, isTwoSided, loadMode, platesPerSide, stepKg } from '@/fitness/load';
 import { rescheduleReminders } from '@/fitness/notify';
 import { ExerciseMedia } from '@/fitness/ui/ExerciseMedia';
 import { ProgressChart } from '@/fitness/ui/ProgressChart';
-import { displayStep, formatWeight, toDisplay } from '@/fitness/units';
+import { displayStep, toDisplay } from '@/fitness/units';
 import { colors, fonts, radius, space } from '@/theme/tokens';
 
 const isGroup = (g: string): g is MuscleGroup => GROUPS.some((x) => x.id === g);
@@ -30,7 +31,7 @@ const METRICS: { id: Metric; label: string; title: string }[] = [
 
 // Typed-but-unlogged entry survives Android killing the app in the background (e.g. while on YouTube).
 // Only reused while a workout is open and within 6 h, so an old draft never overrides the hint.
-type Draft = { weight: string; reps: string; warmup: boolean; at: number };
+type Draft = { weight: string; bar?: string; reps: string; warmup: boolean; at: number };
 const DRAFT_TTL_MS = 6 * 60 * 60 * 1000;
 const draftKey = (id: string) => `fitness.draft.${id}`;
 function readDraft(id: string, now: number): Draft | null {
@@ -41,6 +42,11 @@ function readDraft(id: string, now: number): Draft | null {
     return null;
   }
 }
+
+// Per dumbbell / per side vs combined is a habit per exercise, so it is remembered. Per side by default.
+const combinedKey = (id: string) => `fitness.combined.${id}`;
+const num = (v: string) => Number(v.replace(',', '.') || '0');
+const round2 = (v: number) => Math.round(v * 100) / 100;
 
 export default function ExerciseLog() {
   const insets = useSafeAreaInsets();
@@ -60,6 +66,8 @@ export default function ExerciseLog() {
   const [sets, setSets] = useState<LoggedSet[]>([]);
   const [weight, setWeight] = useState('');
   const [reps, setReps] = useState('');
+  const [bar, setBar] = useState('');
+  const [perSide, setPerSide] = useState(true);
   const [warmup, setWarmup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,20 +85,29 @@ export default function ExerciseLog() {
     if (!exercise) return;
     let live = true;
     (async () => {
-      const [p, base, open, past] = await Promise.all([
+      const [p, base, open, past, usedBar] = await Promise.all([
         getProfile(db),
         lastSessionSets(db, exercise.id),
         getActiveSession(db),
         exerciseSessions(db, exercise.id),
+        lastBarKg(db, exercise.id),
       ]);
-      const h = overloadHint(base, { repMin: p.repMin, weightStepKg: p.weightStep });
+      const mode = loadMode(exercise);
+      const h = overloadHint(base, { repMin: p.repMin, weightStepKg: stepKg(mode, p.weightStep) });
       const start = prefill(h);
       if (!live) return;
       setProfile(p);
       setHint(h);
       setHistory(past);
       const draft = open ? readDraft(exercise.id, Date.now()) : null;
-      setWeight(draft?.weight ?? (start.weightKg === null ? '' : String(toDisplay(start.weightKg, p.units))));
+      const split = isTwoSided(mode) && Storage.getItemSync(combinedKey(exercise.id)) !== '1';
+      const barNow = usedBar === null ? defaultBar(exercise.equipment, p.units) : toDisplay(usedBar, p.units);
+      // What goes in the weight box: plates on one side, one side's weight, or the whole load.
+      const total = start.weightKg;
+      const entry = total === null ? '' : String(mode === 'bar' ? round2(platesPerSide(toDisplay(total, p.units), barNow)) : toDisplay(split ? total / 2 : total, p.units));
+      setPerSide(split);
+      setBar(draft?.bar ?? String(barNow));
+      setWeight(draft?.weight ?? entry);
       setReps(draft?.reps ?? String(start.reps ?? p.repMin));
       setWarmup(draft?.warmup ?? false);
       setLoaded(true);
@@ -103,8 +120,8 @@ export default function ExerciseLog() {
 
   useEffect(() => {
     if (!exercise || !loaded) return;
-    Storage.setItemSync(draftKey(exercise.id), JSON.stringify({ weight, reps, warmup, at: Date.now() } satisfies Draft));
-  }, [exercise, loaded, weight, reps, warmup]);
+    Storage.setItemSync(draftKey(exercise.id), JSON.stringify({ weight, bar, reps, warmup, at: Date.now() } satisfies Draft));
+  }, [exercise, loaded, weight, bar, reps, warmup]);
 
   if (exercise === undefined) return <View style={styles.root} />;
   if (exercise === null) {
@@ -117,15 +134,30 @@ export default function ExerciseLog() {
   if (!profile || !hint) return <View style={styles.root} />;
 
   const step = displayStep(profile.units);
+  const mode = loadMode(exercise);
+  const two = isTwoSided(mode);
+  // The whole load in display units, from whatever the boxes mean for this exercise.
+  const total = round2(mode === 'bar' ? num(bar) + 2 * num(weight) : two && perSide ? 2 * num(weight) : num(weight));
+  const weightLabel = mode === 'bar' ? 'Plates per side' : !two ? 'Weight' : !perSide ? 'Combined' : mode === 'pair' ? 'Per dumbbell' : 'Per side';
+  // Plates go on in pairs, so one side moves by half a step; a combined two-sided load moves by two.
+  const weightStep = mode === 'bar' ? step / 2 : two && !perSide ? step * 2 : step;
+
+  const choosePerSide = (next: boolean) => {
+    if (next === perSide) return;
+    // Same load, shown the other way.
+    if (weight) setWeight(String(round2(num(weight) * (next ? 0.5 : 2))));
+    setPerSide(next);
+    Storage.setItemSync(combinedKey(exercise.id), next ? '0' : '1');
+  };
   const nudge = (value: string, by: number, min = 0) => {
     const n = Number(value.replace(',', '.')) || 0;
-    return String(Math.max(min, Math.round((n + by) * 10) / 10));
+    return String(Math.max(min, round2(n + by)));
   };
 
   const log = async () => {
-    const w = Number(weight.replace(',', '.') || '0');
     const r = Math.round(Number(reps));
-    if (!Number.isFinite(w) || w < 0 || w > 1000) return setError(`Weight must be between 0 and 1000 ${profile.units}`);
+    const parts = mode === 'bar' ? [num(weight), num(bar), total] : [num(weight), total];
+    if (!parts.every((x) => Number.isFinite(x) && x >= 0 && x <= 1000)) return setError(`Total weight must be between 0 and 1000 ${profile.units}`);
     if (!Number.isFinite(r) || r < 1 || r > 200) return setError('Reps must be between 1 and 200');
     setBusy(true);
     try {
@@ -133,7 +165,7 @@ export default function ExerciseLog() {
       const sessionId = await startSession(db, groups.length ? groups : exercise.groups, Date.now());
       // First set of the day: today's remaining reminders are no longer needed.
       if (!wasOpen) rescheduleReminders(db);
-      await addSet(db, sessionId, exercise.id, { weightKg: toKg(w, profile.units), reps: r, isWarmup: warmup }, Date.now());
+      await addSet(db, sessionId, exercise.id, { weightKg: toKg(total, profile.units), reps: r, isWarmup: warmup, ...(mode === 'bar' ? { barKg: toKg(num(bar), profile.units) } : {}) }, Date.now());
       setError(null);
       await reload();
     } finally {
@@ -184,7 +216,7 @@ export default function ExerciseLog() {
             </View>
           </View>
 
-          <HintCard hint={hint} profile={profile} />
+          <HintCard hint={hint} profile={profile} mode={mode} />
 
           <View style={styles.card}>
             <View style={styles.entryHead}>
@@ -200,10 +232,34 @@ export default function ExerciseLog() {
                 />
               </View>
             </View>
+            {two ? (
+              <View style={styles.segment}>
+                {[true, false].map((v) => (
+                  <Pressable
+                    key={String(v)}
+                    onPress={() => choosePerSide(v)}
+                    style={[styles.segItem, perSide === v && styles.segOn]}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: perSide === v }}
+                  >
+                    <Text style={[styles.segText, perSide === v && styles.segTextOn]}>{v ? (mode === 'pair' ? 'Per dumbbell' : 'Per side') : 'Combined'}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            {mode === 'bar' ? (
+              <View style={styles.steppers}>
+                <Stepper label="Bar" unit={profile.units} value={bar} onChange={setBar} onMinus={() => setBar(nudge(bar, -step))} onPlus={() => setBar(nudge(bar, step))} />
+                <Stepper label={weightLabel} unit={profile.units} value={weight} onChange={setWeight} onMinus={() => setWeight(nudge(weight, -weightStep))} onPlus={() => setWeight(nudge(weight, weightStep))} />
+              </View>
+            ) : null}
             <View style={styles.steppers}>
-              <Stepper label="Weight" unit={profile.units} value={weight} onChange={setWeight} onMinus={() => setWeight(nudge(weight, -step))} onPlus={() => setWeight(nudge(weight, step))} />
+              {mode === 'bar' ? null : (
+                <Stepper label={weightLabel} unit={profile.units} value={weight} onChange={setWeight} onMinus={() => setWeight(nudge(weight, -weightStep))} onPlus={() => setWeight(nudge(weight, weightStep))} />
+              )}
               <Stepper label="Reps" value={reps} onChange={setReps} onMinus={() => setReps(nudge(reps, -1, 1))} onPlus={() => setReps(nudge(reps, 1, 1))} />
             </View>
+            {mode === 'bar' || two ? <Text style={styles.muted}>{`Total ${total} ${profile.units}`}</Text> : null}
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Pressable onPress={log} disabled={busy} style={({ pressed }) => [styles.cta, pressed && styles.pressed]} accessibilityRole="button">
               <Text style={styles.ctaText}>Log set</Text>
@@ -220,8 +276,11 @@ export default function ExerciseLog() {
                 <View key={s.id} style={styles.setRow}>
                   <Text style={styles.setIdx}>{s.isWarmup ? 'W' : String(++n)}</Text>
                   <View style={styles.setValue}>
-                    <Text style={styles.big}>{toDisplay(s.weightKg, profile.units)}</Text>
-                    <Text style={styles.unit}>{profile.units}</Text>
+                    <Text style={styles.big}>{toDisplay(isTwoSided(mode) ? s.weightKg / 2 : s.weightKg, profile.units)}</Text>
+                    <Text style={styles.unit}>
+                      {mode === 'pair' ? `${profile.units} each` : mode === 'sides' ? `${profile.units}/side` : profile.units}
+                      {s.barKg === undefined ? '' : ` (${toDisplay(s.barKg, profile.units)} bar)`}
+                    </Text>
                     <Text style={styles.times}>×</Text>
                     <Text style={styles.big}>{s.reps}</Text>
                     <Text style={styles.unit}>reps</Text>
@@ -284,8 +343,8 @@ export default function ExerciseLog() {
   );
 }
 
-function HintCard({ hint, profile }: { hint: Hint; profile: Profile }) {
-  const w = (kg: number) => formatWeight(kg, profile.units);
+function HintCard({ hint, profile, mode }: { hint: Hint; profile: Profile; mode: LoadMode }) {
+  const w = (kg: number) => formatLoad(kg, mode, profile.units);
   const [label, headline] =
     hint.kind === 'first'
       ? ['First time', `Pick a weight you can move for ${profile.repMin}-${profile.repMax} clean reps`]
@@ -336,7 +395,7 @@ function Stepper({
           placeholderTextColor={colors.textFaint}
           style={styles.stepInput}
           accessibilityLabel={label}
-          maxLength={5}
+          maxLength={6}
         />
         <Pressable onPress={onPlus} style={styles.round} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Increase ${label}`}>
           <Ionicons name="add" size={20} color={colors.text} />

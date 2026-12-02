@@ -6,13 +6,15 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getProfile, type Profile } from '@/fitness/db/profile';
+import type { CatalogExercise } from '@/fitness/catalog-types';
 import { loadExercises } from '@/fitness/exercises';
+import { formatLoad, loadMode, stepKg } from '@/fitness/load';
 import { bestBefore, getSession, type SessionDetail } from '@/fitness/db/session';
 import { groupLabel, slugsFor } from '@/fitness/groups';
 import { overloadHint, type Hint } from '@/fitness/overload';
 import { isPr, topSet, volumeKg, working } from '@/fitness/stats';
 import { BodyMap } from '@/fitness/ui/BodyMap';
-import { formatWeight, toDisplay } from '@/fitness/units';
+import { toDisplay } from '@/fitness/units';
 import { colors, fonts, radius, space } from '@/theme/tokens';
 
 
@@ -25,12 +27,12 @@ export default function Summary() {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [prs, setPrs] = useState<Pr[]>([]);
-  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const [byId, setById] = useState<Map<string, CatalogExercise>>(new Map());
 
   useEffect(() => {
     (async () => {
       const [d, p, ex] = await Promise.all([getSession(db, Number(session)), getProfile(db), loadExercises(db)]);
-      setNames(new Map(ex.all.map((e) => [e.id, e.name])));
+      setById(ex.byId);
       if (!d) return;
       const found: Pr[] = [];
       for (const e of d.exercises) {
@@ -49,10 +51,16 @@ export default function Summary() {
   const allSets = detail.exercises.flatMap((e) => e.sets);
   const minutes = Math.max(1, Math.round(((detail.finishedAt ?? detail.startedAt) - detail.startedAt) / 60_000));
   const volume = toDisplay(volumeKg(allSets), profile.units);
+  const nameOf = (id: string) => byId.get(id)?.name ?? id;
+  const modeOf = (id: string) => {
+    const e = byId.get(id);
+    return e ? loadMode(e) : 'single';
+  };
+  const weightOf = (id: string, kg: number) => formatLoad(kg, modeOf(id), profile.units);
   const next: { exerciseId: string; hint: Hint }[] = detail.exercises
     .map((e) => ({
       exerciseId: e.exerciseId,
-      hint: overloadHint(working(e.sets).map((s) => ({ weightKg: s.weightKg, reps: s.reps })), { repMin: profile.repMin, weightStepKg: profile.weightStep }),
+      hint: overloadHint(working(e.sets).map((s) => ({ weightKg: s.weightKg, reps: s.reps })), { repMin: profile.repMin, weightStepKg: stepKg(modeOf(e.exerciseId), profile.weightStep) }),
     }))
     .filter((n) => n.hint.kind !== 'first');
   const date = new Date(detail.startedAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -81,8 +89,8 @@ export default function Summary() {
             </View>
             <View style={styles.flex}>
               <Text style={styles.prLabel}>New top set</Text>
-              <Text style={styles.prName}>{`${names.get(pr.exerciseId) ?? pr.exerciseId} ${formatWeight(pr.today.weightKg, profile.units)} × ${pr.today.reps}`}</Text>
-              <Text style={styles.muted}>{`Up from ${formatWeight(pr.before.weightKg, profile.units)} × ${pr.before.reps}`}</Text>
+              <Text style={styles.prName}>{`${nameOf(pr.exerciseId)} ${weightOf(pr.exerciseId, pr.today.weightKg)} × ${pr.today.reps}`}</Text>
+              <Text style={styles.muted}>{`Up from ${weightOf(pr.exerciseId, pr.before.weightKg)} × ${pr.before.reps}`}</Text>
             </View>
           </View>
         ))}
@@ -94,14 +102,14 @@ export default function Summary() {
               {next.map((n, i) => (
                 <View key={n.exerciseId} style={[styles.nextRow, i > 0 && styles.divider]}>
                   <View style={styles.flex}>
-                    <Text style={styles.nextName}>{names.get(n.exerciseId) ?? n.exerciseId}</Text>
+                    <Text style={styles.nextName}>{nameOf(n.exerciseId)}</Text>
                     <Text style={styles.faint}>
                       {n.hint.kind === 'weight' ? `${profile.repMin}+ reps on every set` : n.hint.kind === 'reps' ? `Best today ${n.hint.lastReps} reps` : ''}
                     </Text>
                   </View>
                   <Text style={[styles.nextTarget, n.hint.kind === 'weight' && styles.accent]}>
                     {n.hint.kind === 'weight'
-                      ? `Add weight: ${formatWeight(n.hint.weightKg, profile.units)}`
+                      ? `Add weight: ${weightOf(n.exerciseId, n.hint.weightKg)}`
                       : n.hint.kind === 'reps'
                         ? `Push for ${n.hint.from}-${n.hint.to}`
                         : ''}

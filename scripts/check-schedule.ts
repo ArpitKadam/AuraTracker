@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 
-import { MIGRATIONS, migrate } from '../src/fitness/db/schema.ts';
+import { DATABASE_VERSION, MIGRATIONS, migrate } from '../src/fitness/db/schema.ts';
 import { getOverrides, getSplit, postponeDay, saveSplitDay, skipDay, undoDay } from '../src/fitness/db/split.ts';
 import { DEFAULT_SPLIT, dayStatus, isoDate, postponeTarget } from '../src/fitness/schedule.ts';
 
@@ -19,7 +19,7 @@ const db = {
 raw.exec(`BEGIN;${MIGRATIONS[1]}PRAGMA user_version = 1;COMMIT;`);
 raw.exec("UPDATE profile SET onboarded = 1, body_weight = 71 WHERE id = 1");
 await migrate(db);
-assert.equal((raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, 2);
+assert.equal((raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, DATABASE_VERSION);
 assert.equal((raw.prepare('SELECT body_weight FROM profile').get() as { body_weight: number }).body_weight, 71, 'profile kept');
 
 // The seeded split is the user's schedule.

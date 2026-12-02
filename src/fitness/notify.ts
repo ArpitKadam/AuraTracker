@@ -13,11 +13,11 @@ import { lastSessionSets } from './db/session';
 import { getOverrides, getSplit } from './db/split';
 import { loadExercises } from './exercises';
 import { groupLabel } from './groups';
+import { formatLoad, loadMode, stepKg } from './load';
 import { overloadHint } from './overload';
 import { recommend } from './recommend';
 import { parseLastMinutes, planReminders, type ReminderDay } from './reminders';
 import { dayStatus, groupsOf } from './schedule';
-import { formatWeight } from './units';
 
 const CHANNEL = 'next-time';
 const DAYS_AHEAD = 7;
@@ -54,10 +54,12 @@ async function targetsFor(db: Db, groups: MuscleGroup[], profile: Profile): Prom
   const out: string[] = [];
   for (const p of picks) {
     if (out.length >= MAX_TARGETS) break;
-    const hint = overloadHint(await lastSessionSets(db, p.exerciseId), { repMin: profile.repMin, weightStepKg: profile.weightStep });
-    const name = byId.get(p.exerciseId)?.name ?? 'Exercise';
-    if (hint.kind === 'reps') out.push(`${name}: push for ${hint.from}-${hint.to} reps at ${formatWeight(hint.weightKg, profile.units)}`);
-    if (hint.kind === 'weight') out.push(`${name}: add weight, go for ${formatWeight(hint.weightKg, profile.units)}`);
+    const e = byId.get(p.exerciseId);
+    const mode = e ? loadMode(e) : 'single';
+    const hint = overloadHint(await lastSessionSets(db, p.exerciseId), { repMin: profile.repMin, weightStepKg: stepKg(mode, profile.weightStep) });
+    const name = e?.name ?? 'Exercise';
+    if (hint.kind === 'reps') out.push(`${name}: push for ${hint.from}-${hint.to} reps at ${formatLoad(hint.weightKg, mode, profile.units)}`);
+    if (hint.kind === 'weight') out.push(`${name}: add weight, go for ${formatLoad(hint.weightKg, mode, profile.units)}`);
   }
   return out;
 }
