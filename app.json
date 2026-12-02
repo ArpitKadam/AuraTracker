@@ -35,7 +35,8 @@
         "expo-build-properties",
         {
           "android": {
-            "useLegacyPackaging": true
+            "useLegacyPackaging": true,
+            "extraProguardRules": "# yt-dlp wrapper and its unzip library are loaded by reflection\n-keep class com.yausername.** { *; }\n-keep class org.apache.commons.compress.archivers.zip.** { *; }"
           }
         }
       ],
